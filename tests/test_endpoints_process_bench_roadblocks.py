@@ -211,6 +211,39 @@ class TestRemoteConnectionSSHIdentity(unittest.TestCase):
     def setUp(self):
         self.mod = import_endpoints()
 
+    def test_profile_supports_paramiko_with_and_without_gssapi_keywords(self):
+        def legacy_connect(hostname, gss_auth=False, gss_kex=False, gss_deleg_creds=True):
+            pass
+
+        def current_connect(hostname, allow_agent=True, look_for_keys=True):
+            pass
+
+        for connect, expected in (
+            (legacy_connect, {"gss_auth", "gss_kex", "gss_deleg_creds"}),
+            (current_connect, set()),
+        ):
+            with self.subTest(connect=connect.__name__):
+                connection = MagicMock()
+                connection.client.connect = connect
+                connection.connect_kwargs = {
+                    "key_filename": "/ambient/key",
+                    "gss_auth": True,
+                    "gss_kex": True,
+                    "gss_deleg_creds": True,
+                }
+                with patch.object(self.mod, "Connection", return_value=connection), patch.object(
+                    self.mod, "profile_socket", return_value="/tmp/profile.sock"
+                ):
+                    self.mod.remote_connection("host.example", "root", ssh_identity_profile="profile")
+
+                self.assertNotIn("key_filename", connection.connect_kwargs)
+                self.assertTrue(connection.connect_kwargs["allow_agent"])
+                self.assertFalse(connection.connect_kwargs["look_for_keys"])
+                actual = {key for key in connection.connect_kwargs if key.startswith("gss_")}
+                self.assertEqual(actual, expected)
+                for key in actual:
+                    self.assertFalse(connection.connect_kwargs[key])
+
     def test_selected_profile_uses_only_the_filtered_agent(self):
         connection = MagicMock()
         connection.connect_kwargs = {
