@@ -11,6 +11,7 @@ from fabric import Connection
 _FabricConnectionType = Connection
 from invoke import run
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -348,9 +349,12 @@ def remote_connection(host, user, validate = False, ssh_identity_profile = None)
                 route_connection.connect_kwargs.pop(key, None)
             route_connection.connect_kwargs["allow_agent"] = True
             route_connection.connect_kwargs["look_for_keys"] = False
-            route_connection.connect_kwargs["gss_auth"] = False
-            route_connection.connect_kwargs["gss_kex"] = False
-            route_connection.connect_kwargs["gss_deleg_creds"] = False
+            # Paramiko 5 removed GSSAPI and its connect keywords. Older
+            # versions accept them and must have GSSAPI explicitly disabled.
+            supported = inspect.signature(route_connection.client.connect).parameters
+            for key in ("gss_auth", "gss_kex", "gss_deleg_creds"):
+                if key in supported:
+                    route_connection.connect_kwargs[key] = False
             route_connection.forward_agent = False
             # Fabric's configured strategy can independently load SSH-config
             # and default keys, so profile connections use Paramiko's agent-only
