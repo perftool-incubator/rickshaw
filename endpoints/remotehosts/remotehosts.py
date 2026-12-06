@@ -1045,7 +1045,7 @@ def create_podman(thread_name, remote_name, engine_name, container_name, connect
         settings (dict): the one data structure to rule then all
 
     Returns:
-        None
+        int: remote command exit status
     """
     thread_logger("Running create podman", remote_name = remote_name, engine_name = engine_name)
 
@@ -1137,7 +1137,7 @@ def create_podman(thread_name, remote_name, engine_name, container_name, connect
     result = endpoints.run_remote(connection, " ".join(create_cmd))
     thread_logger("Creating container with name '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (container_name, result.exited, result.stdout, result.stderr), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
 
-    return
+    return result.exited
 
 def create_chroot(thread_name, remote_name, engine_name, container_name, connection, image, host_mounts):
     """
@@ -1164,6 +1164,7 @@ def create_chroot(thread_name, remote_name, engine_name, container_name, connect
         "id": None,
         "mount": None,
         "name": container_name,
+        "success": False,
         "mounts": {
             "regular": [],
             "rbind": []
@@ -1250,18 +1251,25 @@ def create_chroot(thread_name, remote_name, engine_name, container_name, connect
 
         result = endpoints.run_remote(connection, "mkdir --parents --verbose " + mount["dest"])
         thread_logger("Creating '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (mount["dest"], result.exited, result.stdout, result.stderr), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
+        if result.exited != 0:
+            return create_info
 
         if mount["rbind"]:
             result = endpoints.run_remote(connection, "mount --verbose --options rbind " + mount["src"] + " " + mount["dest"])
             thread_logger("rbind mounting '%s' to '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (mount["src"], mount["dest"], result.exited, result.stdout, result.stderr), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
+            if result.exited != 0:
+                return create_info
+            create_info["mounts"]["rbind"].append(mount["dest"])
 
             result = endpoints.run_remote(connection, "mount --verbose --make-rslave " + mount["dest"])
             thread_logger("making rslave '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (mount["dest"], result.exited, result.stdout, result.stderr), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
-
-            create_info["mounts"]["rbind"].append(mount["dest"])
+            if result.exited != 0:
+                return create_info
         else:
             result = endpoints.run_remote(connection, "mount --verbose --options bind " + mount["src"] + " " + mount["dest"])
             thread_logger("bind mounting '%s' to '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (mount["src"], mount["dest"], result.exited, result.stdout, result.stderr), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
+            if result.exited != 0:
+                return create_info
 
             create_info["mounts"]["regular"].append(mount["dest"])
 
@@ -1275,9 +1283,12 @@ def create_chroot(thread_name, remote_name, engine_name, container_name, connect
         dst_etc_dir = create_info["mount"] + "/etc"
         result = endpoints.run_remote(connection, "cp --verbose " + src_etc_file + " " + dst_etc_dir)
         thread_logger("Remotely copied %s to %s" % (src_etc_file, dst_etc_dir), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
+        if result.exited != 0:
+            return create_info
 
     thread_logger("chroot create info:\n%s" % (endpoints.dump_json(create_info)), remote_name = remote_name, engine_name = engine_name)
 
+    create_info["success"] = True
     return create_info
 
 def start_podman(thread_name, remote_name, engine_name, container_name, connection):
@@ -1295,7 +1306,7 @@ def start_podman(thread_name, remote_name, engine_name, container_name, connecti
         settings (dict): the one data structure to rule then all
 
     Returns:
-        None
+        int: remote command exit status
     """
     thread_logger("Running start podman", remote_name = remote_name, engine_name = engine_name)
 
@@ -1308,7 +1319,7 @@ def start_podman(thread_name, remote_name, engine_name, container_name, connecti
     result = endpoints.run_remote(connection, " ".join(start_cmd))
     thread_logger("Starting container with name '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (container_name, result.exited, result.stdout, result.stderr), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
 
-    return
+    return result.exited
 
 def start_chroot(thread_name, remote_name, engine_name, container_name, connection, remote, controller_ip, cpu_partitioning, numa_node, chroot_dir):
     """
@@ -1331,7 +1342,7 @@ def start_chroot(thread_name, remote_name, engine_name, container_name, connecti
         settings (dict): the one data structure to rule then all
 
     Returns:
-        None
+        int: remote command exit status
     """
     thread_logger("Running start chroot", remote_name = remote_name, engine_name = engine_name)
 
@@ -1385,7 +1396,7 @@ def start_chroot(thread_name, remote_name, engine_name, container_name, connecti
     result = endpoints.run_remote(connection, " ".join(start_cmd))
     thread_logger("Starting chroot with name '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (container_name, result.exited, result.stdout, result.stderr), log_level = endpoints.get_result_log_level(result), remote_name = remote_name, engine_name = engine_name)
 
-    return
+    return result.exited
 
 def launch_engines_worker_thread(thread_id, work_queue, threads_rcs):
     """
@@ -1424,117 +1435,143 @@ def launch_engines_worker_thread(thread_id, work_queue, threads_rcs):
 
         job_count += 1
 
-        remote = settings["run-file"]["endpoints"][args.endpoint_index]["remotes"][remote_idx]
-        remote_name = "%s-%s" % (remote["config"]["host"], remote_idx)
+        try:
+            remote = settings["run-file"]["endpoints"][args.endpoint_index]["remotes"][remote_idx]
+            remote_name = "%s-%s" % (remote["config"]["host"], remote_idx)
 
-        thread_logger("Processing remote '%s' at index %d" % (remote["config"]["host"], remote_idx), remote_name = remote_name)
-        thread_logger("Remote user is %s" % (remote["config"]["settings"]["remote-user"]), remote_name = remote_name)
+            thread_logger("Processing remote '%s' at index %d" % (remote["config"]["host"], remote_idx), remote_name = remote_name)
+            thread_logger("Remote user is %s" % (remote["config"]["settings"]["remote-user"]), remote_name = remote_name)
 
-        with endpoints.remote_connection(remote["config"]["host"], remote["config"]["settings"]["remote-user"], ssh_identity_profile=remote["config"]["settings"].get("ssh-identity-profile")) as con:
-            for engine in remote["engines"]:
-                for engine_id in engine["ids"]:
-                    engine_name = "%s-%s" % (engine["role"], str(engine_id))
-                    container_name = "%s_%s" % (settings["misc"]["run-id"], engine_name)
-                    thread_logger("Creating engine '%s'" % (engine_name), remote_name = remote_name, engine_name = engine_name)
-                    thread_logger("Container name will be '%s'" % (container_name), remote_name = remote_name, engine_name = engine_name)
+            failed_engines = set()
+            with endpoints.remote_connection(remote["config"]["host"], remote["config"]["settings"]["remote-user"], ssh_identity_profile=remote["config"]["settings"].get("ssh-identity-profile")) as con:
+                for engine in remote["engines"]:
+                    for engine_id in engine["ids"]:
+                        engine_name = "%s-%s" % (engine["role"], str(engine_id))
+                        container_name = "%s_%s" % (settings["misc"]["run-id"], engine_name)
+                        thread_logger("Creating engine '%s'" % (engine_name), remote_name = remote_name, engine_name = engine_name)
+                        thread_logger("Container name will be '%s'" % (container_name), remote_name = remote_name, engine_name = engine_name)
 
-                    if engine["role"] == "profiler":
-                        userenv = endpoints.get_profiler_userenv(settings, engine_id)
-                    else:
-                        userenv = settings["run-file"]["endpoints"][args.endpoint_index]["remotes"][remote_idx]["config"]["settings"]["userenv"]
+                        if engine["role"] == "profiler":
+                            userenv = endpoints.get_profiler_userenv(settings, engine_id)
+                        else:
+                            userenv = settings["run-file"]["endpoints"][args.endpoint_index]["remotes"][remote_idx]["config"]["settings"]["userenv"]
 
-                    remote_arch = settings["engines"]["remotes"][remote["config"]["host"]].get("arch")
-                    image_info = endpoints.get_engine_id_image(settings, engine["role"], engine_id, userenv, arch=remote_arch)
-                    if image_info is None:
-                        thread_logger("Could not determine image", log_level = "error", remote_name = remote_name, engine_name = engine_name)
-                        continue
+                        remote_arch = settings["engines"]["remotes"][remote["config"]["host"]].get("arch")
+                        image_info = endpoints.get_engine_id_image(settings, engine["role"], engine_id, userenv, arch=remote_arch)
+                        if image_info is None:
+                            thread_logger("Could not determine image", log_level = "error", remote_name = remote_name, engine_name = engine_name)
+                            failed_engines.add(engine_name)
+                            rc = 1
+                            continue
 
-                    image = image_info["image"]
-                    thread_logger("Image is '%s'" % (image), remote_name = remote_name, engine_name = engine_name)
+                        image = image_info["image"]
+                        thread_logger("Image is '%s'" % (image), remote_name = remote_name, engine_name = engine_name)
 
-                    osruntime = None
-                    if engine["role"] == "profiler":
-                        osruntime = "podman"
-                    else:
-                        osruntime = remote["config"]["settings"]["osruntime"]
-                    thread_logger("osruntime is '%s'" % (osruntime), remote_name = remote_name, engine_name = engine_name)
+                        osruntime = None
+                        if engine["role"] == "profiler":
+                            osruntime = "podman"
+                        else:
+                            osruntime = remote["config"]["settings"]["osruntime"]
+                        thread_logger("osruntime is '%s'" % (osruntime), remote_name = remote_name, engine_name = engine_name)
 
-                    thread_logger("host-mounts is %s" % (remote["config"]["settings"]["host-mounts"]), remote_name = remote_name, engine_name = engine_name)
+                        thread_logger("host-mounts is %s" % (remote["config"]["settings"]["host-mounts"]), remote_name = remote_name, engine_name = engine_name)
 
-                    result = endpoints.run_remote(con, "podman ps --all --filter 'name=" + container_name + "' --format '{{.Names}}'")
-                    thread_logger("Check for existing container with name '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (container_name, result.exited, result.stdout, result.stderr), remote_name = remote_name, engine_name = engine_name)
-                    if result.exited != 0:
-                        thread_logger("Check for existing container exited with non-zero return code %d" % (result.exited), log_level = "error", remote_name = remote_name, engine_name = engine_name)
-                    if result.stdout.rstrip('\n') == container_name:
-                        thread_logger("Found existing container '%s'" % (container_name), log_level = "warning", remote_name = remote_name, engine_name = engine_name)
-
-                        result = endpoints.run_remote(con, "podman rm --force " + container_name)
-                        thread_logger("Forced removal of existing container with name '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (container_name, result.exited, result.stdout, result.stderr), remote_name = remote_name, engine_name = engine_name)
+                        result = endpoints.run_remote(con, "podman ps --all --filter 'name=" + container_name + "' --format '{{.Names}}'")
+                        thread_logger("Check for existing container with name '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (container_name, result.exited, result.stdout, result.stderr), remote_name = remote_name, engine_name = engine_name)
                         if result.exited != 0:
-                            thread_logger("Forced removal of existing container exited with non-zero return code %d" % (result.exited), log_level = 'error', remote_name = remote_name, engine_name = engine_name)
+                            thread_logger("Check for existing container exited with non-zero return code %d" % (result.exited), log_level = "error", remote_name = remote_name, engine_name = engine_name)
+                            failed_engines.add(engine_name)
+                            rc = 1
+                            continue
+                        if result.stdout.rstrip('\n') == container_name:
+                            thread_logger("Found existing container '%s'" % (container_name), log_level = "warning", remote_name = remote_name, engine_name = engine_name)
 
-                    match osruntime:
-                        case "podman":
-                            podman_settings = {}
-                            cpu_partitioning = None
-                            if engine["role"] == "profiler":
-                                cpu_partitioning = 0
-                            else:
-                                podman_settings = remote["config"]["settings"]["podman-settings"]
-                                if remote["config"]["settings"]["cpu-partitioning"]:
-                                    cpu_partitioning = 1
-                                else:
+                            result = endpoints.run_remote(con, "podman rm --force " + container_name)
+                            thread_logger("Forced removal of existing container with name '%s' resulted in return code %d:\nstdout:\n%s\nstderr:\n%s" % (container_name, result.exited, result.stdout, result.stderr), remote_name = remote_name, engine_name = engine_name)
+                            if result.exited != 0:
+                                thread_logger("Forced removal of existing container exited with non-zero return code %d" % (result.exited), log_level = 'error', remote_name = remote_name, engine_name = engine_name)
+                                failed_engines.add(engine_name)
+                                rc = 1
+                                continue
+
+                        match osruntime:
+                            case "podman":
+                                podman_settings = {}
+                                cpu_partitioning = None
+                                if engine["role"] == "profiler":
                                     cpu_partitioning = 0
-                            thread_logger("cpu-partitioning is '%s'" % (str(cpu_partitioning)), remote_name = remote_name, engine_name = engine_name)
-
-                            numa_node = None
-                            if not remote["config"]["settings"]["numa-node"] is None:
-                                numa_node = remote["config"]["settings"]["numa-node"]
-                            thread_logger("numa-node is '%s'" % (str(numa_node)), remote_name = remote_name, engine_name = engine_name)
-
-                            create_podman(thread_name, remote_name, engine_name, container_name, con, remote["config"]["host"], remote["config"]["settings"]["controller-ip-address"], engine["role"], image, cpu_partitioning, numa_node, remote["config"]["settings"]["host-mounts"], podman_settings)
-                        case "chroot":
-                            if not "chroots" in remote:
-                                remote["chroots"] = dict()
-                            create_info = create_chroot(thread_name, remote_name, engine_name, container_name, con, image, remote["config"]["settings"]["host-mounts"])
-                            remote["chroots"][engine_name] = create_info
-
-            for engine in remote["engines"]:
-                for engine_id in engine["ids"]:
-                    engine_name = "%s-%s" % (engine["role"], str(engine_id))
-                    container_name = "%s_%s" % (settings["misc"]["run-id"], engine_name)
-                    thread_logger("Starting engine '%s'" % (engine_name), remote_name = remote_name, engine_name = engine_name)
-
-                    osruntime = None
-                    if engine["role"] == "profiler":
-                        osruntime = "podman"
-                    else:
-                        osruntime = remote["config"]["settings"]["osruntime"]
-                    thread_logger("osruntime is '%s'" % (osruntime), remote_name = remote_name, engine_name = engine_name)
-
-                    match osruntime:
-                        case "podman":
-                            start_podman(thread_name, remote_name, engine_name, container_name, con)
-                        case "chroot":
-                            cpu_partitioning = None
-                            if engine["role"] == "profiler":
-                                cpu_partitioning = 0
-                            else:
-                                if remote["config"]["settings"]["cpu-partitioning"]:
-                                    cpu_partitioning = 1
                                 else:
+                                    podman_settings = remote["config"]["settings"]["podman-settings"]
+                                    if remote["config"]["settings"]["cpu-partitioning"]:
+                                        cpu_partitioning = 1
+                                    else:
+                                        cpu_partitioning = 0
+                                thread_logger("cpu-partitioning is '%s'" % (str(cpu_partitioning)), remote_name = remote_name, engine_name = engine_name)
+
+                                numa_node = None
+                                if not remote["config"]["settings"]["numa-node"] is None:
+                                    numa_node = remote["config"]["settings"]["numa-node"]
+                                thread_logger("numa-node is '%s'" % (str(numa_node)), remote_name = remote_name, engine_name = engine_name)
+
+                                if create_podman(thread_name, remote_name, engine_name, container_name, con, remote["config"]["host"], remote["config"]["settings"]["controller-ip-address"], engine["role"], image, cpu_partitioning, numa_node, remote["config"]["settings"]["host-mounts"], podman_settings) != 0:
+                                    failed_engines.add(engine_name)
+                                    rc = 1
+                            case "chroot":
+                                if not "chroots" in remote:
+                                    remote["chroots"] = dict()
+                                create_info = create_chroot(thread_name, remote_name, engine_name, container_name, con, image, remote["config"]["settings"]["host-mounts"])
+                                remote["chroots"][engine_name] = create_info
+                                if not create_info.get("success"):
+                                    failed_engines.add(engine_name)
+                                    rc = 1
+                            case _:
+                                failed_engines.add(engine_name)
+                                rc = 1
+
+                for engine in remote["engines"]:
+                    for engine_id in engine["ids"]:
+                        engine_name = "%s-%s" % (engine["role"], str(engine_id))
+                        container_name = "%s_%s" % (settings["misc"]["run-id"], engine_name)
+                        if engine_name in failed_engines:
+                            thread_logger("Skipping start after failed engine creation", log_level = "error", remote_name = remote_name, engine_name = engine_name)
+                            continue
+                        thread_logger("Starting engine '%s'" % (engine_name), remote_name = remote_name, engine_name = engine_name)
+
+                        osruntime = None
+                        if engine["role"] == "profiler":
+                            osruntime = "podman"
+                        else:
+                            osruntime = remote["config"]["settings"]["osruntime"]
+                        thread_logger("osruntime is '%s'" % (osruntime), remote_name = remote_name, engine_name = engine_name)
+
+                        match osruntime:
+                            case "podman":
+                                if start_podman(thread_name, remote_name, engine_name, container_name, con) != 0:
+                                    rc = 1
+                            case "chroot":
+                                cpu_partitioning = None
+                                if engine["role"] == "profiler":
                                     cpu_partitioning = 0
-                            thread_logger("cpu-partitioning is '%s'" % (str(cpu_partitioning)), remote_name = remote_name, engine_name = engine_name)
+                                else:
+                                    if remote["config"]["settings"]["cpu-partitioning"]:
+                                        cpu_partitioning = 1
+                                    else:
+                                        cpu_partitioning = 0
+                                thread_logger("cpu-partitioning is '%s'" % (str(cpu_partitioning)), remote_name = remote_name, engine_name = engine_name)
 
-                            numa_node = None
-                            if not remote["config"]["settings"]["numa-node"] is None:
-                                numa_node = remote["config"]["settings"]["numa-node"]
-                            thread_logger("numa-node is '%s'" % (str(numa_node)), remote_name = remote_name, engine_name = engine_name)
+                                numa_node = None
+                                if not remote["config"]["settings"]["numa-node"] is None:
+                                    numa_node = remote["config"]["settings"]["numa-node"]
+                                thread_logger("numa-node is '%s'" % (str(numa_node)), remote_name = remote_name, engine_name = engine_name)
 
-                            start_chroot(thread_name, remote_name, engine_name, container_name, con, remote["config"]["host"], remote["config"]["settings"]["controller-ip-address"], cpu_partitioning, numa_node, remote["chroots"][engine_name]["mount"])
+                                if start_chroot(thread_name, remote_name, engine_name, container_name, con, remote["config"]["host"], remote["config"]["settings"]["controller-ip-address"], cpu_partitioning, numa_node, remote["chroots"][engine_name]["mount"]) != 0:
+                                    rc = 1
 
-        thread_logger("Notifying work queue that job processing is complete", remote_name = remote_name)
-        work_queue.task_done()
+        except Exception as exc:
+            rc = 1
+            thread_logger("Engine launch failed for remote index %s (%s)" % (remote_idx, type(exc).__name__), log_level = "error")
+        finally:
+            work_queue.task_done()
 
     threads_rcs[thread_id] = rc
     thread_logger("Stopping launch engines thread after processing %d job(s)" % (job_count))
@@ -1552,7 +1589,7 @@ def launch_engines():
         settings (dict): the one data structure to rule then all
 
     Returns:
-        0
+        int: aggregate worker return code
     """
     logger.info("Creating threadpool to handle engine launching")
 
@@ -1561,9 +1598,7 @@ def launch_engines():
         launch_engines_work.put(remote_idx)
     worker_threads_count = len(settings["run-file"]["endpoints"][args.endpoint_index]["remotes"])
 
-    create_thread_pool("Launch Engines Worker Threads", "LEWT", launch_engines_work, worker_threads_count, launch_engines_worker_thread)
-
-    return 0
+    return create_thread_pool("Launch Engines Worker Threads", "LEWT", launch_engines_work, worker_threads_count, launch_engines_worker_thread)
 
 def engine_init():
     """
@@ -2791,7 +2826,9 @@ def main():
     remote_image_pull_rc = remotes_pull_images()
     if remote_image_pull_rc == 0:
         set_total_cpu_partitions()
-        launch_engines()
+        if launch_engines() != 0:
+            logger.error("Engine creation or startup failed; signaling for job exit/abort")
+            early_abort = True
     else:
         logger.error("Skipping engine launch and signaling for job exit/abort due to fatal error during image pull");
         early_abort = True
@@ -2809,7 +2846,7 @@ def main():
                                       endpoint_label = args.endpoint_label,
                                       endpoint_deploy_timeout = args.endpoint_deploy_timeout,
                                       roadblock_password = args.roadblock_passwd,
-                                      new_followers = settings["engines"]["new-followers"],
+                                      new_followers = [] if early_abort else settings["engines"]["new-followers"],
                                       roadblock_messages_dir = settings["dirs"]["local"]["roadblock-msgs"],
                                       roadblock_timeouts = settings["rickshaw"]["roadblock"]["timeouts"],
                                       max_sample_failures = args.max_sample_failures,
@@ -2820,7 +2857,7 @@ def main():
     logger.info("Logging 'final' settings data structure")
     endpoints.log_settings(settings, mode = "settings")
     logger.info("remotehosts endpoint exiting")
-    return rc
+    return rc if rc != 0 else int(early_abort)
 
 if __name__ == "__main__":
     args = endpoints.process_options()
