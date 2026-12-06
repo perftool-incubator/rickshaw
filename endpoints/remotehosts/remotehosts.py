@@ -1021,6 +1021,28 @@ def set_total_cpu_partitions():
 
     return 0
 
+def include_optional_firmware_mount(connection, remote_name, engine_name):
+    """Omit the implicit firmware mount only when the remote path is absent.
+
+    A failed SSH/probe is not evidence of absence: keep the mount in that case
+    so normal deployment still fails closed instead of silently dropping it.
+    Explicit user-requested host mounts are handled separately.
+    """
+    try:
+        result = endpoints.run_remote(connection, "test -d /lib/firmware")
+    except Exception:
+        thread_logger("Could not inspect optional firmware directory; retaining mount",
+                      log_level = "warning", remote_name = remote_name, engine_name = engine_name)
+        return True
+    if result.exited == 1:
+        thread_logger("Optional /lib/firmware directory is absent; omitting its implicit mount",
+                      log_level = "warning", remote_name = remote_name, engine_name = engine_name)
+        return False
+    if result.exited != 0:
+        thread_logger("Could not inspect optional firmware directory (exit %d); retaining mount" % result.exited,
+                      log_level = "warning", remote_name = remote_name, engine_name = engine_name)
+    return True
+
 def create_podman(thread_name, remote_name, engine_name, container_name, connection, remote, controller_ip, role, image, cpu_partitioning, numa_node, host_mounts, podman_settings):
     """
     Using an existing connection create a podman pod for use as a podman pod at runtime
@@ -1087,9 +1109,6 @@ def create_podman(thread_name, remote_name, engine_name, container_name, connect
             "dest": "/shared-engines-dir"
         },
         {
-            "src": "/lib/firmware"
-        },
-        {
             "src": "/lib/modules"
         },
         {
@@ -1099,6 +1118,9 @@ def create_podman(thread_name, remote_name, engine_name, container_name, connect
             "src": "/var/run"
         }
     ]
+
+    if include_optional_firmware_mount(connection, remote_name, engine_name):
+        mandatory_mounts.insert(1, {"src": "/lib/firmware"})
 
     create_cmd = [ "podman",
                    "create",
@@ -1216,10 +1238,6 @@ def create_chroot(thread_name, remote_name, engine_name, container_name, connect
             "rbind": True
         },
         {
-            "src": "/lib/firmware",
-            "rbind": True
-        },
-        {
             "src": "/lib/modules",
             "rbind": True
         },
@@ -1236,6 +1254,9 @@ def create_chroot(thread_name, remote_name, engine_name, container_name, connect
             "rbind": True
         }
     ]
+
+    if include_optional_firmware_mount(connection, remote_name, engine_name):
+        mandatory_mounts.insert(4, {"src": "/lib/firmware", "rbind": True})
 
     for mount in mandatory_mounts + host_mounts:
         if not "dest" in mount:
