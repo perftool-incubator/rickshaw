@@ -747,8 +747,15 @@ def get_controller_ip(host):
         if result.exited != 0:
             raise ValueError("Failed to successfully run '%s'" % (cmd))
         for line in result.stdout.splitlines():
-            m = re.search(host, line)
-            if m:
+            # Extract the configured address and compare it exactly: a
+            # substring search also matches other addresses whose text
+            # starts with this IP.  Observed live: a controller with
+            # "inet 10.6.131.7/26 brd 10.6.131.63 ..." matched the remote
+            # 10.6.131.6 (a prefix of the broadcast address 10.6.131.63),
+            # so rickshaw told the engine the controller was the remote
+            # itself, and every run failed at engine-init.
+            m = re.search(r"inet\s+(\d+\.\d+\.\d+\.\d+)", line)
+            if m and m.group(1) == host:
                 # the provided ip address is mine so it is the one to use
                 return host
         # the provided ip address is not mine -- so it is the remotes's
