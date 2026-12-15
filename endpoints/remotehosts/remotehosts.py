@@ -1170,9 +1170,15 @@ def create_chroot(thread_name, remote_name, engine_name, container_name, connect
         }
     }
 
+    # The chroot container is never started; it exists only so its image
+    # rootfs can be bind-mounted for the chrooted engine. Do not give it a
+    # network namespace: podman would otherwise join the default bridge
+    # network and program nftables rules on the remote host for a container
+    # that never runs.
     create_cmd = [ "podman",
                    "create",
                    "--name=" + container_name,
+                   "--net=none",
                    image ]
 
     thread_logger("Podman create command is:\n%s" % (endpoints.dump_json(create_cmd)), remote_name = remote_name, engine_name = engine_name)
