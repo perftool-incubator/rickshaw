@@ -41,6 +41,7 @@ from toolbox.logging import setup_logging
 from toolbox.roadblock import do_roadblock as toolbox_do_roadblock, ROADBLOCK_EXITS
 from toolbox.run import run_cmd
 from rickshaw_lib.id_ranges import expand_id_ranges
+from rickshaw_lib.remote_network import plan_network
 from invoke import run as invoke_run
 
 logger = None
@@ -301,6 +302,7 @@ class RunState:
         self.messages_ref = None
         self.abort_via_roadblock = False
         self.endpoint_processes = []
+        self.overlay_enabled = False
 
         self.arch = platform.machine()
         self.required_archs = set()
@@ -1223,6 +1225,25 @@ class RunState:
                         endpoint["ssh-identity-profile"] = (
                             self._run_file_endpoint_identity_profile(ep_blk)
                         )
+
+            try:
+                network = plan_network(run_file_json)
+            except ValueError as exc:
+                logger.error("[ERROR] Invalid remotehosts network: %s", exc)
+                sys.exit(1)
+            self.overlay_enabled = bool(network)
+            if network:
+                options = next(iter(network.values()))["options"]
+                tags = self.run.setdefault("tags", [])
+                for name, value in (
+                    ("network-model", "ovnk-emu"),
+                    ("ovnk-conntrack", str(options["enable-conntrack"]).lower()),
+                    ("ovnk-geneve-checksum", str(options["geneve-checksum"]).lower()),
+                    ("ovnk-pod-mtu" if options["pod-mtu"] else "ovnk-mtu-offset",
+                     str(options["pod-mtu"] or options["mtu-offset"])),
+                ):
+                    if not any(tag["name"] == name for tag in tags):
+                        tags.append({"name": name, "val": value})
 
         for endpoint in self.endpoints:
             endpoint.pop("run-file-endpoint-index", None)
@@ -2599,9 +2620,13 @@ class RunState:
 
     def wait_for_endpoints(self):
         logger.info("Waiting for endpoints to exit")
-        for proc, log_fh in self.endpoint_processes:
-            proc.wait()
+        overlay_failed = False
+        for index, (proc, log_fh) in enumerate(self.endpoint_processes):
+            rc = proc.wait()
             log_fh.close()
+            if rc and self.overlay_enabled and self.endpoints[index]["type"] == "remotehosts":
+                logger.error("ovnk-emu endpoint exited with status %s. Check the endpoint log for cleanup errors.", rc)
+                overlay_failed = True
         logger.info("All endpoints have exited")
 
         logger.info("Compressing endpoint logs:")
@@ -2629,6 +2654,8 @@ class RunState:
                     logger.info("\t\tfailed to query")
             else:
                 logger.info("\t\tfailed to compress")
+
+        return overlay_failed
 
     def _tool_command_file_for_engine(self, cs_type, cs_id):
         tool_cmd_file = os.path.join(self.tool_cmds_dir, cs_type, "start.json.xz")
@@ -2858,16 +2885,18 @@ def main():
 
     state.deploy_endpoints()
     state.process_roadblocks()
-    state.wait_for_endpoints()
+    overlay_failed = state.wait_for_endpoints()
     state.organize_run_data()
 
     run_file = os.path.join(state.run_dir, "rickshaw-run.json")
     state.run["rickshaw-run"] = {"schema": {"version": "2020.03.18"}}
     state.run["max-sample-failures"] = int(state.run.get("max-sample-failures", 1))
     state.run["num-samples"] = int(state.run.get("num-samples", 1))
-    state.run["partial"] = bool(state.dropped_followers_log)
+    state.run["partial"] = bool(state.dropped_followers_log or overlay_failed)
     state.run["dropped-engines"] = state.dropped_followers_log
     save_json_file(run_file, state.run)
+    if overlay_failed:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

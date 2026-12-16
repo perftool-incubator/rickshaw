@@ -18,6 +18,8 @@ from pathlib import Path
 
 from jsonschema import ValidationError, validate
 
+from .remote_network import plan_network, uses_overlay
+
 PLANNER_CONTRACT_VERSION = "1"
 _SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _ID_RANGE = re.compile(r"^(\d+)-(\d+)\Z")
@@ -93,6 +95,24 @@ class RunPlanner:
             )
         except ValidationError as exc:
             return self._invalid_plan(base, "invalid_input", exc.message)
+
+        # The generic run-file schema leaves endpoint bodies opaque. Check
+        # remotehosts settings before expanding any potentially large ID ranges.
+        try:
+            if any(map(uses_overlay, document["endpoints"])):
+                for endpoint in document["endpoints"]:
+                    if endpoint.get("type") not in ("remotehosts", "kube", "osp"):
+                        return self._invalid_plan(base, "invalid_input", "unknown endpoint type")
+                    path = self.rickshaw_dir / "schema" / (endpoint["type"] + ".json")
+                    with path.open(encoding="utf-8") as stream:
+                        validate(instance=endpoint, schema=json.load(stream))
+                plan_network(document)
+        except (OSError, json.JSONDecodeError) as exc:
+            return self._invalid_plan(base, "planner_unavailable", f"could not load endpoint schema: {exc}")
+        except ValidationError:
+            return self._invalid_plan(base, "invalid_input", "invalid endpoint configuration for ovnk-emu")
+        except ValueError as exc:
+            return self._invalid_plan(base, "invalid_input", str(exc))
 
         try:
             benchmarks = self._plan_benchmarks(document, limits)

@@ -1,6 +1,8 @@
 # rickshaw
 Rickshaw will run a benchmark for you.  It "takes" your benchmark wherever you need it to go, as long as there is an implementation for your particular endpoint (a host, cloud, container-runtime, etc).  These endpoints are in [./endpoints](https://github.com/perftool-incubator/rickshaw/tree/master/endpoints). As of this version endpoints exist for kube, osp, and remotehosts.
 
+The Podman remotehosts endpoint supports [direct IPv4 pod networking with OVS and Geneve](docs/remotehosts-ovnk-emu.md) through the experimental `ovnk-emu` network model. Host networking remains the default.
+
 ### Input
 
 Rickshaw needs the following:

@@ -5,6 +5,10 @@
 from blockbreaker import load_json_file,validate_schema
 import argparse
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rickshaw_lib.remote_network import plan_network
 
 def process_options():
     """Handle the CLI argument parsing options"""
@@ -43,6 +47,13 @@ def validate(filename):
                 f"{ endpoint_type }'s schema."
             )
             rc=3
+
+    if err_msg is None:
+        try:
+            plan_network(input_json)
+        except ValueError as exc:
+            err_msg = f"Invalid remotehosts network: {exc}"
+            rc = 3
 
     if err_msg is not None:
         print(f"ERROR: { err_msg }", file=sys.stderr)
