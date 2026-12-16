@@ -1,0 +1,34 @@
+{
+  "tags": {"purpose": "direct-pod-ip-path-check"},
+  "run-params": {"num-samples": 5},
+  "benchmarks": [{
+    "name": "iperf",
+    "ids": 1,
+    "mv-params": {"sets": [{"params": [
+      {"arg": "ifname", "role": "server", "vals": ["eth0"]},
+      {"arg": "protocol", "role": "client", "vals": ["udp"]},
+      {"arg": "length", "role": "client", "vals": ["64"]},
+      {"arg": "time", "role": "client", "vals": ["30"]},
+      {"arg": "nthreads", "role": "client", "vals": ["2"]},
+      {"arg": "bitrate", "role": "client", "vals": ["64M", "128M", "256M"]}
+    ]}]}
+  }],
+  "endpoints": [{
+    "type": "remotehosts",
+    "settings": {
+      "osruntime": "podman",
+      "network": "ovnk-emu",
+      "underlay-interface": "ens3f0"
+    },
+    "remotes": [
+      {
+        "config": {"host": "node-a.example.com"},
+        "engines": [{"role": "client", "ids": 1}]
+      },
+      {
+        "config": {"host": "node-b.example.com", "settings": {"underlay-interface": "ens4f0"}},
+        "engines": [{"role": "server", "ids": 1}]
+      }
+    ]
+  }]
+}

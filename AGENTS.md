@@ -20,6 +20,16 @@ Rickshaw is a benchmark orchestration framework that manages container image bui
 - **Bash**: `engine/bootstrap` (legacy, retained for fallback), `engine/engine-script` + `engine/engine-script-library` (legacy, retained for fallback). Benchmark and tool scripts called by the engine remain Bash.
 - **JSON**: Schema definitions, configuration files
 
+### Remotehosts networking
+
+`rickshaw_lib/remote_network.py` owns offline network planning for run-file
+validation, the planner and the endpoint. `endpoints/remotehosts/ovnk.py`
+coordinates SSH phases and Podman attachment. The standalone remote
+`ovnk_host.py` helper uses only Python 3.9 standard library modules on
+RHEL hosts. Keep the host mode independent of overlay dependencies and
+keep profiler engines on the host. See [the network model guide](docs/remotehosts-ovnk-emu.md)
+for prerequisites, ownership checks, testing and recovery.
+
 ### Engine runtime
 
 The engine scripts that run inside benchmark/tool containers are Python (`engine.py`, `engine_lib.py`). The `engine.runtime` setting in `rickshaw-settings.json` controls which files are staged (`"python"` or `"bash"`, default `"python"`). The bash bootstrap auto-detects which files were staged and execs the appropriate entry point. The Engine class in `engine_lib.py` uses Fabric/paramiko for SSH file transfer and Invoke for local command execution. Benchmark and tool scripts remain Bash — the Python engine runs them as subprocesses.

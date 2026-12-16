@@ -166,6 +166,59 @@
                     "type": "integer",
                     "minimum": 0
                 },
+                "network": {
+                    "description": "Client and server network model. hostNetwork is an alias for host. ovnk-emu uses a separate IPv4 namespace per Podman engine. Profilers always use the host.",
+                    "type": "string",
+                    "enum": [ "host", "hostNetwork", "ovnk-emu" ],
+                    "default": "host"
+                },
+                "underlay-interface": {
+                    "description": "Host interface used for the Geneve underlay. Required on each ovnk-emu host after applying defaults.",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$"
+                },
+                "overlay-cidr": {
+                    "description": "IPv4 pod network, divided into one /24 per participating host.",
+                    "type": "string",
+                    "pattern": "^[0-9.]+/[0-9]{1,2}$",
+                    "default": "10.128.0.0/14"
+                },
+                "mtu-offset": {
+                    "description": "Bytes reserved from the smallest underlay MTU when pod-mtu is omitted.",
+                    "type": "integer",
+                    "minimum": 58,
+                    "maximum": 65535,
+                    "default": 100
+                },
+                "pod-mtu": {
+                    "description": "Explicit pod and bridge MTU. Must leave at least 58 bytes on every underlay.",
+                    "type": "integer",
+                    "minimum": 68,
+                    "maximum": 65477
+                },
+                "geneve-port": {
+                    "description": "UDP destination port for Geneve tunnels.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "default": 6081
+                },
+                "geneve-checksum": {
+                    "description": "Request outer IPv4 UDP checksums on the Geneve port.",
+                    "type": "boolean",
+                    "default": true
+                },
+                "enable-conntrack": {
+                    "description": "Enable OVS connection tracking for ovnk-emu traffic.",
+                    "type": "boolean",
+                    "default": true
+                },
+                "ovs-bridge": {
+                    "description": "Name for the new dedicated Open vSwitch integration bridge.",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$",
+                    "default": "br-int"
+                },
                 "osruntime": {
                     "description": "This parameter defines the runtime environment type for engines on this remote host.  The 'podman' runtime runs engines inside podman containers, providing standard container isolation.  The 'chroot' runtime runs engines in a chroot environment, which provides lower overhead and direct hardware access, making it suitable for workloads that require unmediated access to hardware resources.  The default is 'podman'.",
                     "type": "string",
